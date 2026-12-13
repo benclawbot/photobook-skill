@@ -1,5 +1,8 @@
 # Photobook skill
 
+![Photobook · Project House](assets/project-house-hero.svg)
+
+
 A Codex skill and small Python toolkit for turning a supplied photo collection into a curated, varied-layout photobook PDF.
 
 ## Install
