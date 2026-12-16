@@ -4,6 +4,12 @@ import argparse
 import csv
 from collections import OrderedDict
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+if __package__:
+    from .prepare_photobook import digest
+else:
+    from prepare_photobook import digest
 
 import pymupdf
 from PIL import Image, ImageOps
@@ -27,14 +33,18 @@ def group_rows(manifest, photos, mono_title, interior_title, nature_title, peopl
     groups = OrderedDict()
     seen_hashes = set()
     for row in rows:
-        if row.get("sha256") and row["sha256"] in seen_hashes:
-            raise ValueError(f"Duplicate photo in manifest: {row['file']}")
-        if row.get("sha256"):
-            seen_hashes.add(row["sha256"])
         filename = row.get("file", "").strip()
         path = (photos / filename).resolve()
         if not filename or not path.is_file() or not path.is_relative_to(photos.resolve()):
             raise ValueError(f"Missing or unsafe photo path in manifest: {filename!r}")
+        expected = (row.get("sha256") or "").strip().lower()
+        if not expected:
+            raise ValueError(f"Missing SHA-256 for {filename}; use a reviewed manifest.")
+        if digest(path) != expected:
+            raise ValueError(f"Photo changed since review: {filename}. Prepare and review it again.")
+        if expected in seen_hashes:
+            raise ValueError(f"Duplicate photo in manifest: {filename}")
+        seen_hashes.add(expected)
         # Explicit priority keeps overlapping visual classifications predictable.
         theme = (mono_title if enabled(row.get("monochrome")) else
                  interior_title if enabled(row.get("interior")) else
@@ -131,7 +141,11 @@ def compose(layout_pdf, groups, cover, title):
 
 
 def add_type(layout_pdf, output, groups, title, font_path):
-    doc = pymupdf.open(layout_pdf)
+    with pymupdf.open(layout_pdf) as doc:
+        _write_type(doc, output, groups, title, font_path)
+
+
+def _write_type(doc, output, groups, title, font_path):
     font = pymupdf.Font(fontfile=str(font_path))
     physical = 1
     for page in doc:
@@ -163,7 +177,6 @@ def add_type(layout_pdf, output, groups, title, font_path):
         physical += 1
     doc.set_metadata({"title": title, "author": "Photobook"})
     doc.save(output, garbage=4, deflate=True, deflate_fonts=True)
-    doc.close()
 
 
 def build(manifest, photos, output, cover, title, font_path, theme_order=None,
@@ -173,13 +186,14 @@ def build(manifest, photos, output, cover, title, font_path, theme_order=None,
                         nature_title, people_title)
     if theme_order:
         requested = [name.strip() for name in theme_order.split(";") if name.strip()]
-        unknown = set(groups) - set(requested)
+        unknown = [name for name in requested if name not in groups]
         if unknown:
-            requested.extend(theme for theme in groups if theme not in requested)
-        groups = OrderedDict((name, groups[name]) for name in requested if name in groups)
+            raise ValueError(f"Unknown section(s): {'; '.join(unknown)}. "
+                             f"Use semicolons between titles. Available: {'; '.join(groups)}")
+        requested.extend(theme for theme in groups if theme not in requested)
+        groups = OrderedDict((name, groups[name]) for name in requested)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    layout_pdf = output.with_name(output.stem + ".layout.pdf")
     # Cover is page 1; each divider is followed by its section's image pages.
     divider_pages = {}
     physical = 2
@@ -193,9 +207,10 @@ def build(manifest, photos, output, cover, title, font_path, theme_order=None,
             physical += 1
             layout_index += 1
         physical += 1
-    compose(layout_pdf, groups, cover, title)
-    add_type(layout_pdf, output, divider_pages, title, font_path.resolve())
-    layout_pdf.unlink()
+    with TemporaryDirectory(prefix="photobook-") as folder:
+        layout_pdf = Path(folder) / "layout.pdf"
+        compose(layout_pdf, groups, cover, title)
+        add_type(layout_pdf, output, divider_pages, title, font_path.resolve())
     print(f"Created {output}: {physical} pages including cover and back; "
           f"{sum(map(len, groups.values()))} unique photos in {len(groups)} themes.")
 
@@ -209,7 +224,7 @@ def main():
     parser.add_argument("--cover", type=Path, help="Optional cover image; full image is fitted on black")
     parser.add_argument("--title", default="The Shape of Looking")
     parser.add_argument("--font", type=Path, default=script_root / "assets" / "Pecita.otf")
-    parser.add_argument("--theme-order", help="Comma-separated section titles in reading order")
+    parser.add_argument("--theme-order", help="Semicolon-separated section titles in reading order; quote the whole value")
     parser.add_argument("--mono-title", default="Monochrome Studies")
     parser.add_argument("--interior-title", default="Interiors in Color")
     parser.add_argument("--nature-title", default="Earth, Water, Weather")
@@ -217,9 +232,12 @@ def main():
     args = parser.parse_args()
     if not args.font.is_file():
         parser.error(f"Font file not found: {args.font}")
-    build(args.manifest, args.photos, args.output, args.cover, args.title, args.font,
-          args.theme_order, args.mono_title, args.interior_title,
-          args.nature_title, args.people_title)
+    try:
+        build(args.manifest, args.photos, args.output, args.cover, args.title, args.font,
+              args.theme_order, args.mono_title, args.interior_title,
+              args.nature_title, args.people_title)
+    except ValueError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

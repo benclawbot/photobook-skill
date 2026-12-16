@@ -54,6 +54,9 @@ def prepare(source, output):
     source, output = source.resolve(), output.resolve()
     if not source.is_dir():
         raise ValueError(f"Photo folder does not exist: {source}")
+    manifest = output / "photos.csv"
+    if manifest.exists():
+        raise FileExistsError(f"Refusing to overwrite {manifest}. Use a new work folder to keep your review.")
     exclude_output = output != source and output.is_relative_to(source)
     files = sorted((p for p in source.rglob("*") if p.is_file() and p.suffix.lower() in EXTENSIONS
                     and not (exclude_output and p.resolve().is_relative_to(output))),
@@ -80,7 +83,7 @@ def prepare(source, output):
                      "theme": ""})
     output.mkdir(parents=True, exist_ok=True)
     fields = list(rows[0])
-    with (output / "photos.csv").open("w", newline="", encoding="utf-8-sig") as stream:
+    with manifest.open("x", newline="", encoding="utf-8-sig") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
@@ -98,7 +101,10 @@ def main():
     parser.add_argument("photos", type=Path, help="Folder of extracted source images")
     parser.add_argument("output", type=Path, help="Folder for CSV manifests and contact sheets")
     args = parser.parse_args()
-    prepare(args.photos, args.output)
+    try:
+        prepare(args.photos, args.output)
+    except FileExistsError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

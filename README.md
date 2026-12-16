@@ -22,7 +22,7 @@ python -m pip install -r requirements.txt
    python scripts/prepare_photobook.py path/to/photos work/photobook
    ```
 
-   `photos.csv` contains each exact-unique image, stable sequence, SHA-256, dimensions, mean saturation, and a `mono_suggested` review hint. Exact duplicate copies are listed in `duplicates.csv` and omitted from the manifest. Contact sheet labels point to the `sequence` column.
+   `photos.csv` contains each exact-unique image, stable sequence, SHA-256, dimensions, mean saturation, and a `mono_suggested` review hint. Exact duplicate copies are listed in `duplicates.csv` and omitted from the manifest. Contact sheet labels point to the `sequence` column. Preparation refuses to overwrite an existing `photos.csv`; use a fresh work folder for a new review.
 3. Review every contact sheet and edit `photos.csv`. Set `monochrome`, `interior`, `nature`, or `people` to `yes` only after visual review. Put a section name in `theme` for all remaining images. Reorder `sequence` within a section to set the photo flow. The saturation hint only flags possible monochromes; it does not classify them automatically.
 4. Build the PDF from the reviewed manifest:
 
@@ -30,7 +30,7 @@ python -m pip install -r requirements.txt
    python scripts/build_photobook.py work/photobook/photos.csv path/to/photos output/photobook.pdf --cover path/to/cover.jpg --title "The Shape of Looking" --theme-order "Monochrome Studies;Interiors in Color;Earth, Water, Weather;Human Presence"
    ```
 
-   If using PowerShell, keep the `--theme-order` value quoted as one argument. Separate titles with semicolons. Without an explicit order, sections follow the order they first appear in the CSV.
+   If using PowerShell, keep the `--theme-order` value quoted as one argument. Separate titles with semicolons. Include only titles present in this review. Unknown titles stop the build; omitted sections follow the ordered ones. The builder checks every source photo against its reviewed SHA-256 before composing the PDF. If a photo has changed, restore the original or prepare and review a new manifest. Without an explicit order, sections follow the order they first appear in the CSV.
 
 ## Grouping logic
 
